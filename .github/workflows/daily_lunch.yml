@@ -1,0 +1,27 @@
+name: Daily Lunch Menu to Slack
+
+on:
+  schedule:
+    # 월~금 오전 10:55 KST (UTC 01:55) 실행
+    - cron: '55 1 * * 1-5'
+  workflow_dispatch: # 수동 테스트 실행 버튼 활성화
+
+jobs:
+  send-menu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run lunch bot
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python lunch_bot.py
