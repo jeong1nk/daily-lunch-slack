@@ -1,0 +1,113 @@
+import os
+import re
+from datetime import datetime, date, timezone, timedelta
+import feedparser
+import requests
+from bs4 import BeautifulSoup
+
+BLOG_ID = "daesung1081"
+RSS_URL = f"https://naver.com{BLOG_ID}.xml"
+SLACK_WEBHOOK_URL = os.environ.get("SLACK_WEBHOOK_URL")
+
+KST = timezone(timedelta(hours=9))
+NOW_KST = datetime.now(KST)
+TODAY = NOW_KST.date()
+TODAY_STR = TODAY.strftime("%Y-%m-%d")
+
+# 커리큘럼 수업 기간 (시작일 ~ 종료일)
+COURSE_START = date(2026, 12, 21)
+COURSE_END = date(2027, 5, 24)
+
+# 커리큘럼 일정상 수업이 없는 평일 (방학 및 공휴일)
+NO_CLASS_DATES = {
+    date(2026, 12, 25), # 성탄절
+    date(2026, 12, 31), # 연말 휴강
+    date(2027, 1, 1),   # 신정
+    date(2027, 1, 25), date(2027, 1, 26), # 4차~5차 사이 휴강일
+    date(2027, 2, 8), date(2027, 2, 9), date(2027, 2, 10),
+    date(2027, 2, 11), date(2027, 2, 12), # 6차~7차 사이 설 연휴/휴강
+    date(2027, 3, 1), date(2027, 3, 2),   # 삼일절 대체공휴일 등
+    date(2027, 3, 17), date(2027, 3, 18), date(2027, 3, 19), # 11차~12차 사이 휴강일
+    date(2027, 5, 5),   # 어린이날
+    date(2027, 5, 13),  # 부처님오신날
+}
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+}
+
+
+def is_class_day(target_date: date) -> bool:
+    if not (COURSE_START <= target_date <= COURSE_END):
+        return False
+    if target_date.weekday() >= 5:
+        return False
+    if target_date in NO_CLASS_DATES:
+        return False
+    return True
+
+
+def find_today_lunch_post():
+    feed = feedparser.parse(RSS_URL)
+    for entry in feed.entries:
+        title = entry.get("title", "")
+        if "중식메뉴" in title.replace(" ", ""):
+            if hasattr(entry, "published_parsed") and entry.published_parsed:
+                pub_dt = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc).astimezone(KST)
+                if pub_dt.strftime("%Y-%m-%d") != TODAY_STR:
+                    continue
+            return title, entry.get("link", "")
+    return None, None
+
+
+def extract_menu_text(post_url):
+    mobile_url = post_url.replace("://blog.naver.com", "://https://naver.com")
+    res = requests.get(mobile_url, headers=HEADERS, timeout=10)
+    res.raise_for_status()
+
+    soup = BeautifulSoup(res.text, "html.parser")
+    container = soup.select_one(".se-main-container") or soup.select_one("#postViewArea")
+    if not container:
+        return "본문 영역을 찾을 수 없습니다."
+
+    paragraphs = container.find_all(["p", "div"], class_=re.compile(r"se-text-paragraph"))
+    if paragraphs:
+        raw_lines = [p.get_text(" ", strip=True) for p in paragraphs]
+    else:
+        raw_lines = container.get_text("\n").splitlines()
+
+    cleaned_lines = []
+    for line in raw_lines:
+        line = re.sub(r"[\u200b\xa0]+", " ", line).strip()
+        if not line:
+            continue
+        if "무료셀프바" in line.replace(" ", ""):
+            break
+        cleaned_lines.append(line)
+
+    return "\n".join(cleaned_lines)
+
+
+def send_to_slack(title, url, menu_text):
+    payload = {
+        "text": f"🍱 *{title}*\n\n{menu_text}\n\n<{url}|블로그 원문 보기>"
+    }
+    res = requests.post(SLACK_WEBHOOK_URL, json=payload, timeout=10)
+    res.raise_for_status()
+
+
+if __name__ == "__main__":
+    if not is_class_day(TODAY):
+        print(f"[{TODAY_STR}] 수업일이 아니므로 알림을 전송하지 않습니다.")
+        exit(0)
+
+    if not SLACK_WEBHOOK_URL:
+        raise ValueError("SLACK_WEBHOOK_URL 환경변수가 설정되지 않았습니다.")
+
+    title, link = find_today_lunch_post()
+    if not link:
+        print(f"[{TODAY_STR}] 오늘 올라온 중식메뉴 글이 없습니다.")
+    else:
+        menu = extract_menu_text(link)
+        send_to_slack(title, link, menu)
+        print(f"전송 완료: {title}")
