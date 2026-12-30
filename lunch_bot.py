@@ -1,6 +1,5 @@
 import os
 import re
-import json
 from datetime import datetime, date, timezone, timedelta
 import requests
 from bs4 import BeautifulSoup
@@ -32,7 +31,7 @@ NO_CLASS_DATES = {
 }
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
     "Referer": f"https://naver.com{BLOG_ID}"
 }
 
@@ -46,35 +45,37 @@ def is_class_day(target_date: date) -> bool:
     return True
 
 def find_today_lunch_post():
-    list_url = (
-        f"https://naver.com"
-        f"?blogId={BLOG_ID}&viewdate=&currentPage=1&categoryNo=0&parentCategoryNo=0&countPerPage=10"
-    )
+    # 모바일 블로그 전체글 목록 페이지 직접 조회
+    list_url = f"https://naver.com{BLOG_ID}&categoryNo=0&listStyle=post"
     res = requests.get(list_url, headers=HEADERS, timeout=10)
     res.raise_for_status()
 
-    # 네이버 비표준 JSON 이스케이프 보정 후 파싱
-    raw_text = res.text.replace("\\'", "'")
-    data = json.loads(raw_text)
-    posts = data.get("postList", [])
-
-    # 오늘 날짜 표기 패턴 (예: "12월30일" 또는 "12월 30일")
+    soup = BeautifulSoup(res.text, "html.parser")
     today_date_compact = f"{TODAY.month}월{TODAY.day}일"
 
-    for post in posts:
-        title = requests.utils.unquote(post.get("title", "")).replace("+", " ")
-        compact_title = title.replace(" ", "")
+    # 모바일 페이지 내 모든 게시글 링크(a 태그) 탐색
+    found_titles = []
+    for a_tag in soup.find_all("a", href=True):
+        href = a_tag["href"]
+        text = re.sub(r"\s+", " ", a_tag.get_text(" ", strip=True)).strip()
+        if not text:
+            continue
 
-        if "중식메뉴" in compact_title and today_date_compact in compact_title:
-            log_no = post.get("logNo")
-            post_url = f"https://blog.naver.com/{BLOG_ID}/{log_no}"
-            return title, post_url
+        # 게시글 상세 URL 패턴 확인 (logNo 포함 또는 /daesung1081/숫자)
+        log_match = re.search(r"logNo=(\d+)", href) or re.search(rf"/{BLOG_ID}/(\d+)", href)
+        if log_match:
+            found_titles.append(text)
+            compact_title = text.replace(" ", "")
+            if "중식메뉴" in compact_title and today_date_compact in compact_title:
+                log_no = log_match.group(1)
+                post_url = f"https://naver.com{BLOG_ID}/{log_no}"
+                return text, post_url
 
+    print("조회된 최신 글 목록 일부:", found_titles[:5])
     return None, None
 
 def extract_menu_text(post_url):
-    mobile_url = post_url.replace("://blog.naver.com", "://https://naver.com")
-    res = requests.get(mobile_url, headers=HEADERS, timeout=10)
+    res = requests.get(post_url, headers=HEADERS, timeout=10)
     res.raise_for_status()
 
     soup = BeautifulSoup(res.text, "html.parser")
@@ -100,8 +101,9 @@ def extract_menu_text(post_url):
     return "\n".join(cleaned_lines)
 
 def send_to_slack(title, url, menu_text):
+    web_url = url.replace("://https://naver.com", "://blog.naver.com")
     payload = {
-        "text": f"🍱 *{title}*\n\n{menu_text}\n\n<{url}|블로그 원문 보기>"
+        "text": f"🍱 *{title}*\n\n{menu_text}\n\n<{web_url}|블로그 원문 보기>"
     }
     res = requests.post(SLACK_WEBHOOK_URL, json=payload, timeout=10)
     res.raise_for_status()
