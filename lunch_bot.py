@@ -56,13 +56,10 @@ HEADERS = {
 }
 
 def is_class_day(target_date: date) -> bool:
-    # 1. 교육 기간 범위 체크 (2026-12-21 ~ 2027-05-24)
     if not (COURSE_START <= target_date <= COURSE_END):
         return False
-    # 2. 주말 제외 (월=0 ~ 금=4, 토=5, 일=6)
     if target_date.weekday() >= 5:
         return False
-    # 3. 공휴일 및 휴강일 제외
     if target_date in NO_CLASS_DATES:
         return False
     return True
@@ -134,7 +131,12 @@ def extract_menu_text(mobile_post_url):
 
 def send_to_slack(title, web_url, menu_text):
     payload = {
-        "text": f"🍱 *{title}*\n\n{menu_text}\n\n🔗 <{web_url}|블로그 원문 보기>"
+        "text": (
+            f"🍱 *{title}*\n\n"
+            f"{menu_text}\n\n"
+            f"※ 재료 소진시 다른메뉴로 대체 될수 있습니다.\n"
+            f"🔗 <{web_url}|블로그 원문 보기>"
+        )
     }
     res = requests.post(SLACK_WEBHOOK_URL, json=payload, timeout=10)
     res.raise_for_status()
