@@ -1,6 +1,5 @@
 import os
 import re
-import json
 from datetime import datetime, date, timezone, timedelta
 import requests
 from bs4 import BeautifulSoup
@@ -51,7 +50,6 @@ def is_class_day(target_date: date) -> bool:
 def find_today_lunch_post():
     today_date_compact = f"{TODAY.month}월{TODAY.day}일"
 
-    # 1차 시도: 모바일 내부 JSON API (가장 정확함)
     api_url = f"https://{MOBILE_DOMAIN}/api/blogs/{BLOG_ID}/post-list?categoryNo=0&itemCount=10&page=1"
     res = requests.get(api_url, headers=HEADERS, timeout=10)
     print("API 응답 코드:", res.status_code)
@@ -59,8 +57,6 @@ def find_today_lunch_post():
     if res.status_code == 200:
         data = res.json()
         items = data.get("result", {}).get("items", [])
-        titles = [item.get("titleWithInspectMessage", "") or item.get("title", "") for item in items]
-        print("조회된 최신 글 제목들:", titles[:5])
 
         for item in items:
             title = item.get("titleWithInspectMessage", "") or item.get("title", "")
@@ -88,26 +84,43 @@ def extract_menu_text(mobile_post_url):
     else:
         raw_lines = container.get_text("\n").splitlines()
 
+    # 제외할 상단 고정 안내 문구 키워드
+    skip_keywords = (
+        "조식", "중식", "석식",
+        "배식마감", "재료 소진", "양해 부탁"
+    )
+
     cleaned_lines = []
     for line in raw_lines:
         line = re.sub(r"[\u200b\xa0]+", " ", line).strip()
         if not line:
             continue
+
+        # '무료셀프바' 등장 시 종료
         if "무료셀프바" in line.replace(" ", ""):
             break
-        cleaned_lines.append(line)
+
+        # 상단 영업시간 및 안내 문구 건너뛰기
+        if any(line.startswith(kw) for kw in skip_keywords):
+            continue
+
+        # 가독성 포맷팅 ('오늘의 국' 강조 + 나머지 메뉴 불릿 처리)
+        if line.startswith("오늘의 국"):
+            cleaned_lines.append(f"🍲 *{line}*\n")
+        else:
+            cleaned_lines.append(f"• {line}")
 
     return "\n".join(cleaned_lines)
 
 def send_to_slack(title, web_url, menu_text):
     payload = {
-        "text": f"🍱 *{title}*\n\n{menu_text}\n\n<{web_url}|블로그 원문 보기>"
+        "text": f"🍱 *{title}*\n\n{menu_text}\n\n🔗 <{web_url}|블로그 원문 보기>"
     }
     res = requests.post(SLACK_WEBHOOK_URL, json=payload, timeout=10)
     res.raise_for_status()
 
 if __name__ == "__main__":
-    print("=== 봇 실행 시작 (v3) ===")
+    print("=== 봇 실행 시작 ===")
     if not is_class_day(TODAY):
         print(f"[{TODAY_STR}] 수업일이 아니므로 알림을 전송하지 않습니다.")
         exit(0)
