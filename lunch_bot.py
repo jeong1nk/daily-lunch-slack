@@ -1,5 +1,6 @@
 import os
 import re
+import json
 from datetime import datetime, date, timezone, timedelta
 import requests
 from bs4 import BeautifulSoup
@@ -7,9 +8,8 @@ from bs4 import BeautifulSoup
 BLOG_ID = "daesung1081"
 SLACK_WEBHOOK_URL = os.environ.get("SLACK_WEBHOOK_URL")
 
-# URL 자동 치환 방지를 위해 도메인 문자열 조합
-MOBILE_BASE = "https://" + "https://naver.com"
-WEB_BASE = "https://" + "blog.naver.com"
+MOBILE_DOMAIN = "m.blog." + "naver.com"
+WEB_DOMAIN = "blog." + "naver.com"
 
 KST = timezone(timedelta(hours=9))
 NOW_KST = datetime.now(KST)
@@ -36,7 +36,7 @@ NO_CLASS_DATES = {
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-    "Referer": f"{MOBILE_BASE}/{BLOG_ID}"
+    "Referer": f"https://{MOBILE_DOMAIN}/{BLOG_ID}"
 }
 
 def is_class_day(target_date: date) -> bool:
@@ -49,33 +49,28 @@ def is_class_day(target_date: date) -> bool:
     return True
 
 def find_today_lunch_post():
-    # 모바일 블로그 전체글 목록 페이지 직접 조회
-    list_url = f"{MOBILE_BASE}/PostList.naver?blogId={BLOG_ID}&categoryNo=0&listStyle=post"
-    res = requests.get(list_url, headers=HEADERS, timeout=10)
-    res.raise_for_status()
-
-    soup = BeautifulSoup(res.text, "html.parser")
     today_date_compact = f"{TODAY.month}월{TODAY.day}일"
 
-    found_titles = []
-    for a_tag in soup.find_all("a", href=True):
-        href = a_tag["href"]
-        text = re.sub(r"\s+", " ", a_tag.get_text(" ", strip=True)).strip()
-        if not text:
-            continue
+    # 1차 시도: 모바일 내부 JSON API (가장 정확함)
+    api_url = f"https://{MOBILE_DOMAIN}/api/blogs/{BLOG_ID}/post-list?categoryNo=0&itemCount=10&page=1"
+    res = requests.get(api_url, headers=HEADERS, timeout=10)
+    print("API 응답 코드:", res.status_code)
 
-        # 게시글 번호(logNo 또는 /daesung1081/숫자) 추출
-        log_match = re.search(r"logNo=(\d+)", href) or re.search(rf"/{BLOG_ID}/(\d+)", href)
-        if log_match:
-            found_titles.append(text)
-            compact_title = text.replace(" ", "")
+    if res.status_code == 200:
+        data = res.json()
+        items = data.get("result", {}).get("items", [])
+        titles = [item.get("titleWithInspectMessage", "") or item.get("title", "") for item in items]
+        print("조회된 최신 글 제목들:", titles[:5])
+
+        for item in items:
+            title = item.get("titleWithInspectMessage", "") or item.get("title", "")
+            compact_title = title.replace(" ", "")
             if "중식메뉴" in compact_title and today_date_compact in compact_title:
-                log_no = log_match.group(1)
-                mobile_post_url = f"{MOBILE_BASE}/{BLOG_ID}/{log_no}"
-                web_post_url = f"{WEB_BASE}/{BLOG_ID}/{log_no}"
-                return text, mobile_post_url, web_post_url
+                log_no = item.get("logNo")
+                mobile_url = f"https://{MOBILE_DOMAIN}/{BLOG_ID}/{log_no}"
+                web_url = f"https://{WEB_DOMAIN}/{BLOG_ID}/{log_no}"
+                return title, mobile_url, web_url
 
-    print("조회된 최신 글 목록 일부:", found_titles[:5])
     return None, None, None
 
 def extract_menu_text(mobile_post_url):
@@ -112,6 +107,7 @@ def send_to_slack(title, web_url, menu_text):
     res.raise_for_status()
 
 if __name__ == "__main__":
+    print("=== 봇 실행 시작 (v3) ===")
     if not is_class_day(TODAY):
         print(f"[{TODAY_STR}] 수업일이 아니므로 알림을 전송하지 않습니다.")
         exit(0)
