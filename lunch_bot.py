@@ -1,12 +1,11 @@
 import os
 import re
+import json
 from datetime import datetime, date, timezone, timedelta
-import feedparser
 import requests
 from bs4 import BeautifulSoup
 
 BLOG_ID = "daesung1081"
-RSS_URL = f"https://naver.com{BLOG_ID}.xml"
 SLACK_WEBHOOK_URL = os.environ.get("SLACK_WEBHOOK_URL")
 
 KST = timezone(timedelta(hours=9))
@@ -23,19 +22,19 @@ NO_CLASS_DATES = {
     date(2026, 12, 25), # 성탄절
     date(2026, 12, 31), # 연말 휴강
     date(2027, 1, 1),   # 신정
-    date(2027, 1, 25), date(2027, 1, 26), # 4차~5차 사이 휴강일
+    date(2027, 1, 25), date(2027, 1, 26),
     date(2027, 2, 8), date(2027, 2, 9), date(2027, 2, 10),
-    date(2027, 2, 11), date(2027, 2, 12), # 6차~7차 사이 설 연휴/휴강
-    date(2027, 3, 1), date(2027, 3, 2),   # 삼일절 대체공휴일 등
-    date(2027, 3, 17), date(2027, 3, 18), date(2027, 3, 19), # 11차~12차 사이 휴강일
+    date(2027, 2, 11), date(2027, 2, 12),
+    date(2027, 3, 1), date(2027, 3, 2),
+    date(2027, 3, 17), date(2027, 3, 18), date(2027, 3, 19),
     date(2027, 5, 5),   # 어린이날
     date(2027, 5, 13),  # 부처님오신날
 }
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Referer": f"https://naver.com{BLOG_ID}"
 }
-
 
 def is_class_day(target_date: date) -> bool:
     if not (COURSE_START <= target_date <= COURSE_END):
@@ -46,19 +45,31 @@ def is_class_day(target_date: date) -> bool:
         return False
     return True
 
-
 def find_today_lunch_post():
-    feed = feedparser.parse(RSS_URL)
-    for entry in feed.entries:
-        title = entry.get("title", "")
-        if "중식메뉴" in title.replace(" ", ""):
-            if hasattr(entry, "published_parsed") and entry.published_parsed:
-                pub_dt = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc).astimezone(KST)
-                if pub_dt.strftime("%Y-%m-%d") != TODAY_STR:
-                    continue
-            return title, entry.get("link", "")
-    return None, None
+    # 네이버 블로그 최신 글 목록 API 직접 조회 (RSS 지연/미갱신 우회)
+    list_url = f"https://naver.com{BLOG_ID}&viewdate=&currentPage=1&categoryNo=0&parentCategoryNo=0&countPerPage=10"
+    res = requests.get(list_url, headers=HEADERS, timeout=10)
+    res.raise_for_status()
 
+    # 네이버 비표준 JSON 이스케이프 보정 후 파싱
+    raw_text = res.text.replace("\\'", "'")
+    data = json.loads(raw_text)
+    posts = data.get("postList", [])
+
+    # 오늘 날짜 표기 패턴 (예: "12월30일" 또는 "12월 30일")
+    today_date_compact = f"{TODAY.month}월{TODAY.day}일"
+
+    for post in posts:
+        # URL 인코딩된 제목 디코딩
+        title = requests.utils.unquote(post.get("title", "")).replace("+", " ")
+        compact_title = title.replace(" ", "")
+
+        if "중식메뉴" in compact_title and today_date_compact in compact_title:
+            log_no = post.get("logNo")
+            post_url = f"https://blog.naver.com/{BLOG_ID}/{log_no}"
+            return title, post_url
+
+    return None, None
 
 def extract_menu_text(post_url):
     mobile_url = post_url.replace("://blog.naver.com", "://https://naver.com")
@@ -87,14 +98,12 @@ def extract_menu_text(post_url):
 
     return "\n".join(cleaned_lines)
 
-
 def send_to_slack(title, url, menu_text):
     payload = {
         "text": f"🍱 *{title}*\n\n{menu_text}\n\n<{url}|블로그 원문 보기>"
     }
     res = requests.post(SLACK_WEBHOOK_URL, json=payload, timeout=10)
     res.raise_for_status()
-
 
 if __name__ == "__main__":
     if not is_class_day(TODAY):
