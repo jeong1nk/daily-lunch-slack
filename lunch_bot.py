@@ -46,8 +46,10 @@ def is_class_day(target_date: date) -> bool:
     return True
 
 def find_today_lunch_post():
-    # 네이버 블로그 최신 글 목록 API 직접 조회 (RSS 지연/미갱신 우회)
-    list_url = f"https://naver.com{BLOG_ID}&viewdate=&currentPage=1&categoryNo=0&parentCategoryNo=0&countPerPage=10"
+    list_url = (
+        f"https://naver.com"
+        f"?blogId={BLOG_ID}&viewdate=&currentPage=1&categoryNo=0&parentCategoryNo=0&countPerPage=10"
+    )
     res = requests.get(list_url, headers=HEADERS, timeout=10)
     res.raise_for_status()
 
@@ -60,7 +62,6 @@ def find_today_lunch_post():
     today_date_compact = f"{TODAY.month}월{TODAY.day}일"
 
     for post in posts:
-        # URL 인코딩된 제목 디코딩
         title = requests.utils.unquote(post.get("title", "")).replace("+", " ")
         compact_title = title.replace(" ", "")
 
