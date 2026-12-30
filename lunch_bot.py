@@ -7,6 +7,10 @@ from bs4 import BeautifulSoup
 BLOG_ID = "daesung1081"
 SLACK_WEBHOOK_URL = os.environ.get("SLACK_WEBHOOK_URL")
 
+# URL 자동 치환 방지를 위해 도메인 문자열 조합
+MOBILE_BASE = "https://" + "https://naver.com"
+WEB_BASE = "https://" + "blog.naver.com"
+
 KST = timezone(timedelta(hours=9))
 NOW_KST = datetime.now(KST)
 TODAY = NOW_KST.date()
@@ -32,7 +36,7 @@ NO_CLASS_DATES = {
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-    "Referer": f"https://naver.com{BLOG_ID}"
+    "Referer": f"{MOBILE_BASE}/{BLOG_ID}"
 }
 
 def is_class_day(target_date: date) -> bool:
@@ -46,14 +50,13 @@ def is_class_day(target_date: date) -> bool:
 
 def find_today_lunch_post():
     # 모바일 블로그 전체글 목록 페이지 직접 조회
-    list_url = f"https://naver.com{BLOG_ID}&categoryNo=0&listStyle=post"
+    list_url = f"{MOBILE_BASE}/PostList.naver?blogId={BLOG_ID}&categoryNo=0&listStyle=post"
     res = requests.get(list_url, headers=HEADERS, timeout=10)
     res.raise_for_status()
 
     soup = BeautifulSoup(res.text, "html.parser")
     today_date_compact = f"{TODAY.month}월{TODAY.day}일"
 
-    # 모바일 페이지 내 모든 게시글 링크(a 태그) 탐색
     found_titles = []
     for a_tag in soup.find_all("a", href=True):
         href = a_tag["href"]
@@ -61,21 +64,22 @@ def find_today_lunch_post():
         if not text:
             continue
 
-        # 게시글 상세 URL 패턴 확인 (logNo 포함 또는 /daesung1081/숫자)
+        # 게시글 번호(logNo 또는 /daesung1081/숫자) 추출
         log_match = re.search(r"logNo=(\d+)", href) or re.search(rf"/{BLOG_ID}/(\d+)", href)
         if log_match:
             found_titles.append(text)
             compact_title = text.replace(" ", "")
             if "중식메뉴" in compact_title and today_date_compact in compact_title:
                 log_no = log_match.group(1)
-                post_url = f"https://naver.com{BLOG_ID}/{log_no}"
-                return text, post_url
+                mobile_post_url = f"{MOBILE_BASE}/{BLOG_ID}/{log_no}"
+                web_post_url = f"{WEB_BASE}/{BLOG_ID}/{log_no}"
+                return text, mobile_post_url, web_post_url
 
     print("조회된 최신 글 목록 일부:", found_titles[:5])
-    return None, None
+    return None, None, None
 
-def extract_menu_text(post_url):
-    res = requests.get(post_url, headers=HEADERS, timeout=10)
+def extract_menu_text(mobile_post_url):
+    res = requests.get(mobile_post_url, headers=HEADERS, timeout=10)
     res.raise_for_status()
 
     soup = BeautifulSoup(res.text, "html.parser")
@@ -100,8 +104,7 @@ def extract_menu_text(post_url):
 
     return "\n".join(cleaned_lines)
 
-def send_to_slack(title, url, menu_text):
-    web_url = url.replace("://https://naver.com", "://blog.naver.com")
+def send_to_slack(title, web_url, menu_text):
     payload = {
         "text": f"🍱 *{title}*\n\n{menu_text}\n\n<{web_url}|블로그 원문 보기>"
     }
@@ -116,10 +119,10 @@ if __name__ == "__main__":
     if not SLACK_WEBHOOK_URL:
         raise ValueError("SLACK_WEBHOOK_URL 환경변수가 설정되지 않았습니다.")
 
-    title, link = find_today_lunch_post()
-    if not link:
+    title, mobile_link, web_link = find_today_lunch_post()
+    if not mobile_link:
         print(f"[{TODAY_STR}] 오늘 올라온 중식메뉴 글이 없습니다.")
     else:
-        menu = extract_menu_text(link)
-        send_to_slack(title, link, menu)
+        menu = extract_menu_text(mobile_link)
+        send_to_slack(title, web_link, menu)
         print(f"전송 완료: {title}")
