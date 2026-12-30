@@ -19,18 +19,35 @@ TODAY_STR = TODAY.strftime("%Y-%m-%d")
 COURSE_START = date(2026, 12, 21)
 COURSE_END = date(2027, 5, 24)
 
-# 커리큘럼 일정상 수업이 없는 평일 (방학 및 공휴일)
+# 수업이 없는 평일 (공휴일 및 휴강일)
 NO_CLASS_DATES = {
-    date(2026, 12, 25), # 성탄절
-    date(2026, 12, 31), # 연말 휴강
-    date(2027, 1, 1),   # 신정
-    date(2027, 1, 25), date(2027, 1, 26),
-    date(2027, 2, 8), date(2027, 2, 9), date(2027, 2, 10),
-    date(2027, 2, 11), date(2027, 2, 12),
-    date(2027, 3, 1), date(2027, 3, 2),
-    date(2027, 3, 17), date(2027, 3, 18), date(2027, 3, 19),
-    date(2027, 5, 5),   # 어린이날
-    date(2027, 5, 13),  # 부처님오신날
+    # 12/31~1/1 신정, 휴강
+    date(2026, 12, 31),
+    date(2027, 1, 1),
+    # 1/25~26 휴강(RHCSA 관련)
+    date(2027, 1, 25),
+    date(2027, 1, 26),
+    # 2/8~12 설 연휴
+    date(2027, 2, 8),
+    date(2027, 2, 9),
+    date(2027, 2, 10),
+    date(2027, 2, 11),
+    date(2027, 2, 12),
+    # 3/1~2 삼일절, 휴강
+    date(2027, 3, 1),
+    date(2027, 3, 2),
+    # 3/17~19 휴강
+    date(2027, 3, 17),
+    date(2027, 3, 18),
+    date(2027, 3, 19),
+    # 5/3~7 근로자의날, 어린이날, 휴강
+    date(2027, 5, 3),
+    date(2027, 5, 4),
+    date(2027, 5, 5),
+    date(2027, 5, 6),
+    date(2027, 5, 7),
+    # 5/13 부처님오신날
+    date(2027, 5, 13),
 }
 
 HEADERS = {
@@ -39,10 +56,13 @@ HEADERS = {
 }
 
 def is_class_day(target_date: date) -> bool:
+    # 1. 교육 기간 범위 체크 (2026-12-21 ~ 2027-05-24)
     if not (COURSE_START <= target_date <= COURSE_END):
         return False
+    # 2. 주말 제외 (월=0 ~ 금=4, 토=5, 일=6)
     if target_date.weekday() >= 5:
         return False
+    # 3. 공휴일 및 휴강일 제외
     if target_date in NO_CLASS_DATES:
         return False
     return True
